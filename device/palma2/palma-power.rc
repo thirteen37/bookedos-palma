@@ -1,0 +1,35 @@
+# Palma device layer: services the Palma's vendor lists that cannot run on this system (speed and battery plan step 4,
+# 2026-11-24). vendor.qcc-trd (Qualcomm data stats): SELinux denies init's transition to vendor_qcc_trd, so it exits 127
+# and restarted every 5 s for the life of the system, each crash threshold running flags_health_check. It never ran here
+# and the original Onyx system never starts it. Stopped at its first restart.
+on property:init.svc.vendor.qcc-trd=restarting
+    stop vendor.qcc-trd
+
+# Boox's services for hardware and networks the Palma does not have (reviewed 2026-12-27): nothing holds them open, and
+# Wi-Fi, Bluetooth and the camera work without them (tried live on test system 45). Memory and boot time, not battery.
+# Never stop gnss_service, wfdhdcphalservice, the neuralnetworks or cas services: they are in the vendor's manifest, and
+# Android waits for one of those forever.
+# carrier calling
+on property:init.svc.vendor.imsqmidaemon=running
+    stop vendor.imsqmidaemon
+on property:init.svc.vendor.imsdatadaemon=running
+    stop vendor.imsdatadaemon
+on property:init.svc.vendor.ims_rtp_daemon=running
+    stop vendor.ims_rtp_daemon
+on property:init.svc.vendor.imsrcsservice=running
+    stop vendor.imsrcsservice
+# mobile data, and the modem on the USB port
+on property:init.svc.vendor.cnd=running
+    stop vendor.cnd
+on property:init.svc.dpmQmiMgr=running
+    stop dpmQmiMgr
+on property:init.svc.vendor.port-bridge=running
+    stop vendor.port-bridge
+# Qualcomm's wireless display
+on property:init.svc.wifidisplayhalservice=running
+    stop wifidisplayhalservice
+on property:init.svc.wfdvndservice=running
+    stop wfdvndservice
+# NFC (the fingerprint reader's service, vendor.fps_hal, runs: the Palma 2 has one)
+on property:init.svc.nqnfc_2_0_hal_service=running
+    stop nqnfc_2_0_hal_service

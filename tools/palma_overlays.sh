@@ -10,6 +10,7 @@
 #
 #   sh tools/palma_overlays.sh          regenerate the Palma pictures, then build the three APKs into downloads/palma-overlays
 #   sh tools/palma_overlays.sh systemui     the same, but build only that one
+#   BOOKEDOS_PALMA=palma2 sh tools/palma_overlays.sh     with device/palma2/overlays-static on top, into downloads/palma2-overlays
 #
 # Sources: the Go 7 project's overlays (read only) and the shared generators
 # (tools/illustrations, BOOKEDOS_DEVICE=palma).
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/.." || exit 1
 G=downloads/shared            # the shared source (docs/BUILD.md): overlay sources (read only)
 WT=${BOOKEDOS_ART:-downloads/shared}     # the shared generators with their Palma body
 P=device/palma/overlays
-OUT=downloads/palma-overlays
+OUT=downloads/palma-overlays; [ "${BOOKEDOS_PALMA:-}" != palma2 ] || OUT=downloads/palma2-overlays
 ONLY=${1:-}
 set -e
 
@@ -42,6 +43,7 @@ python3 -I $WT/tools/illustrations/go7_glyphs.py $P/systemui/res ic_smartphone=d
 unset BOOKEDOS_DEVICE
 # hand-made Palma layer files (device/palma/overlays-static/<overlay>/res): the setup Theme preview backdrop
 for o in settings setupwizard systemui rotation; do [ -d device/palma/overlays-static/$o/res ] && cp -R device/palma/overlays-static/$o/res/. $P/$o/res/; done
+[ "${BOOKEDOS_PALMA:-}" != palma2 ] || cp -R device/palma2/overlays-static/rotation/res/. $P/rotation/res/
 
 # ---- 2. the three overlays, built as the Go 7 builds them plus the Palma layer
 JAVA_HOME=${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}; export JAVA_HOME; PATH="$JAVA_HOME/bin:$PATH"

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Boox Palma 2: as device/palma/palma-hardware.xml, but the fingerprint reader the vendor declares is real here. -->
+<config>
+    <!-- 2026-12-27: declared by the vendor or the base, not on the Palma: one camera, on the back; no compass, no barometer,
+         no NFC card chip.
+         (Not android.software.device_lock: without it its service crashes at the first start; the package is disabled instead.) -->
+    <unavailable-feature name="android.hardware.camera.front" />
+    <unavailable-feature name="android.hardware.sensor.compass" />
+    <unavailable-feature name="android.hardware.sensor.barometer" />
+    <unavailable-feature name="com.nxp.mifare" />
+    <!-- 2026-12-27: Android's idle mode is on: E-Ink Settings must still hold the chip awake for an opening cover -->
+    <allow-in-power-save package="com.bookedos.epdsettings" />
+</config>

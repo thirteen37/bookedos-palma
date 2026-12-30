@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The fingerprint reader: id 0, modality 2 (fingerprint), strength 15 (strong), as in Boox's own system. Its driver has the older
+         HIDL interface, and Android 17 finds such a reader only through this list; left empty, it takes its virtual test reader. -->
+    <string-array name="config_biometric_sensors">
+        <item>0:2:15</item>
+    </string-array>
+</resources>

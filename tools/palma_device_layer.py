@@ -61,6 +61,10 @@ REPLACE = [  # (local file, path in the image, sha256 prefix)
     # tools/palma_welcome.sh). Since 2026-11-22 the recipe carries the Go 7's (same package, static in its overlay config).
     ("downloads/palma-overlays/BooxOsLineageSetupWizardWelcome.apk", "/system/system_ext/overlay/BooxOsLineageSetupWizardWelcome.apk", "31401084ca21db99"),
 ]
+if DEVICE == "palma2":   # its own rotation overlay names the fingerprint reader (BOOKEDOS_PALMA=palma2 sh tools/palma_overlays.sh rotation)
+    PALMA2_ROTATION = ""   # the sha256 prefix of the overlay that was tested; empty: refused
+    REPLACE = [("downloads/palma2-overlays/BooxOsRotationOverlay.apk", d, PALMA2_ROTATION or "not pinned yet") if d.endswith("/BooxOsRotationOverlay.apk") else (f, d, h)
+               for f, d, h in REPLACE]
 # First-boot ART (speed and battery plan step 3, 2026-11-24). odrefresh on the Palma said why it threw away the system's
 # precompiled boot image and system-server code and recompiled all of it on every fresh install (44 s): "Userfaultfd GC
 # check failed (build_enable_uffd_gc: true, kernel_supports_uffd: false)": the image is built for the userfaultfd collector,
