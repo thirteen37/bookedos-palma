@@ -14,6 +14,7 @@
 #   08 Dark theme: the clean is one GC16 full, and a new app's first big paint is that clean (no dark-mode table here)
 #   09 an opening wakes after any sleep (on by default), not a hand passing over the sensor
 #   10 no suspend while an opening may wake it: a suspend starts the sensor anew, and under a closed cover it then reads open
+#   11 the Palma 2 (device name palma2): the Palma rules, and its touch panel, which is upright
 #   test/run.sh checks the plain rules of the source this leaves in downloads/epdbridge-palma
 #   device/palma/epdbridge/build.sh            -> downloads/epdbridge-palma/epdbridge.<sha12>
 set -euo pipefail

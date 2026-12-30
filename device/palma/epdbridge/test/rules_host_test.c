@@ -402,6 +402,11 @@ int main(void) {
     CHECK("cover: after any other sleep, near for a second is a closed cover", cover_opening(1, 1.0) && cover_opening(1, 600));
     CHECK("cover: a hand passing over the sensor wakes nothing", !cover_opening(1, 0.99) && !cover_opening(1, 0));
     CHECK("cover: near for an unknown time wakes nothing after a sleep the cover did not cause", !cover_opening(1, -1));
+    { long x, y;   /* the Palma 2: touch 825 x 1649 upright, panel 1648 x 824 */
+      p2_touch(0, 0, 825, 1649, 1648, 824, &x, &y);
+      CHECK("palma2: a touch at the top left of the page is at the left bottom of the panel", x == 0 && y == 823);
+      p2_touch(824, 1648, 825, 1649, 1648, 824, &x, &y);
+      CHECK("palma2: a touch at the bottom right is at the right top", x == 1647 && y == 0); }
     printf("%d cases, %d failed\n", cases, fails);
     return fails ? 1 : 0;
 }

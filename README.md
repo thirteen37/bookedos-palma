@@ -85,6 +85,7 @@ See [docs/BUILD.md](docs/BUILD.md).
 |---|---|
 | `installer/` | Check, back up, install, restore, unlock. Python, with its tests and a pretend Palma. |
 | `device/palma/` | What makes the shared system fit the Palma: patches to the display engine and apps, pictures, start-up scripts. |
+| `device/palma2/` | What differs on the Palma 2: files that take the place of the ones in `device/palma/`. |
 | `apps/camera/`, `libs/booked-ui/` | The Camera app and the shared look it uses. |
 | `tools/` | Builds the system image and the installer's image folder. |
 

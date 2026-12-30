@@ -7,7 +7,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src="${1:-$here/../../../../downloads/epdbridge-palma/epdbridge.c}"   # the patched source build.sh leaves
-BLOCKS="rules_pure logo_pure type_secure_pure charge_pure stock_pure cover_pure"
+BLOCKS="rules_pure logo_pure type_secure_pure charge_pure stock_pure cover_pure p2_pure"
 work=$(mktemp -d "${TMPDIR:-/tmp}/epd-rules-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 : > "$work/extracted.h"

@@ -1,0 +1,54 @@
+--- a/epdbridge.c
++++ b/epdbridge.c
+@@ -138,10 +138,11 @@
+    (boox-palma docs/research/CPU-BASELINE.md, 2026-11-20): waveforms 1 (DU), 2 (GC16) and 4 (A2), flags 0 (0x10000,
+    the TCON's UI mode, paints it white; 0x200000 blanks it), update mode 0 or 1, the rectangle clipped to the panel;
+    anything else becomes GC16 with flags 0. The Go 7 path is untouched. */
+-enum { DEV_GO7 = 0, DEV_PALMA1 = 1 };
++enum { DEV_GO7 = 0, DEV_PALMA1 = 1, DEV_PALMA2 = 2 };
+ static int dev = DEV_GO7;
+ static const char *dev_name = "go7";
+-#define IS_PALMA (dev == DEV_PALMA1)
++#define IS_PALMA (dev == DEV_PALMA1 || dev == DEV_PALMA2)   /* the Palma 2 follows every Palma rule */
++#define IS_PALMA2 (dev == DEV_PALMA2)   /* and has its own where the hardware differs */
+ #define DEVICE_FILE "/system/etc/epdbridge.device"
+ static void device_profile_select(const char *forced) {   /* forced: --device NAME, for test runs from adb on an image without the file */
+     char w[32] = {0};
+@@ -150,13 +151,14 @@
+     else if (f) { if (fscanf(f, "%31s", w) != 1) w[0] = 0; fclose(f); }
+     int has_sepdc = access("/sys/class/sepdc", F_OK) == 0, has_ebc_class = access("/sys/class/ebc/version", F_OK) == 0;
+     if (!strcmp(w, "palma1")) { dev = DEV_PALMA1; dev_name = "palma1"; }
++    else if (!strcmp(w, "palma2")) { dev = DEV_PALMA2; dev_name = "palma2"; }
+     else if (w[0] && strcmp(w, "go7")) {
+         fprintf(stderr, "epdbridge: unknown device '%s' in %s: the panel is left alone\n", w, DEVICE_FILE);
+         for (;;) pause();
+     }
+     if (IS_PALMA && (!has_ebc_class || has_sepdc)) {
+-        fprintf(stderr, "epdbridge: %s says palma1 but the hardware does not match (ebc class %d, sepdc %d): the panel is left alone\n",
+-                DEVICE_FILE, has_ebc_class, has_sepdc);
++        fprintf(stderr, "epdbridge: %s says %s but the hardware does not match (ebc class %d, sepdc %d): the panel is left alone\n",
++                DEVICE_FILE, dev_name, has_ebc_class, has_sepdc);
+         for (;;) pause();
+     }
+     /* fail closed (camera plan review, review finding 2, 2026-11-20): Palma hardware (the ebc class, no sepdc) with a
+@@ -186,6 +188,10 @@
+    Waveform 16 goes out as 2 (2026-12-27): the driver this Palma runs only tells its display controller 1, 2, 4 or 255 and
+    drops everything else without a word (it answers 0 instead of 1), so the greys never came with Regal's own number. */
+ static int palma_stock_rec = 0;
++/* HOSTTEST BEGIN p2_pure */
++/* A touch in upright portrait axes (0 to mw, 0 to mh) as a point of the w x h landscape panel: panel x = user y, panel y = h - 1 - user x. */
++static void p2_touch(int rx, int ry, int mw, int mh, int w, int h, long *x, long *y) { *x = (long)ry * w / mh; *y = h - 1 - (long)rx * h / mw; }
++/* HOSTTEST END p2_pure */
+ static int ebc_send(int fd, struct ebc_update *u) {   /* every 0x700c of the daemon; the Palma rules in the profile block */
+     if (IS_PALMA && palma_stock_rec) {
+         unsigned w = u->waveform_mode == 255 ? 2 : u->waveform_mode, f = u->flags;
+@@ -3548,6 +3554,9 @@
+ static int touch_contacts(void) { int n = 0; for (int i = 0; i < 10; i++) if (t_id[i] >= 0) n++; return n; }
+ static void touch_to_panel(int rx, int ry, int *sx, int *sy) {
+     long x = (long)rx * SCREEN_W / (touch_max_x + 1), y = (long)ry * SCREEN_H / (touch_max_y + 1);
++    /* The first Palma's touch panel reports in the panel's own (landscape) axes; the Palma 2's is upright, x 0 to 824 and y 0 to 1648 in the
++       user's portrait. Read as the first Palma's, an up-down scroll looked sideways and half the keyboard looked like the page. */
++    if (IS_PALMA2 && touch_max_x < touch_max_y) p2_touch(rx, ry, touch_max_x + 1, touch_max_y + 1, SCREEN_W, SCREEN_H, &x, &y);
+     *sx = x < 0 ? 0 : (x > SCREEN_W - 1 ? SCREEN_W - 1 : (int)x);
+     *sy = y < 0 ? 0 : (y > SCREEN_H - 1 ? SCREEN_H - 1 : (int)y);
+ }

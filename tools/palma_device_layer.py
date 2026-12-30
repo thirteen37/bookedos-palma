@@ -17,6 +17,8 @@ Edits of files already in the image (EDITS: each old text must occur exactly onc
   booxboot.sh               the About model and the OEM fingerprint say Palma, not Go 7
 
   python3 -I tools/palma_device_layer.py IN.img OUT.img
+  BOOKEDOS_PALMA=palma2 python3 -I tools/palma_device_layer.py IN.img OUT.img     the Palma 2: a file in device/palma2/ goes in
+                            instead of the one of the same name in device/palma/, and the image names itself a Palma 2
 """
 import re
 import hashlib, os, shutil, subprocess, sys, tempfile
@@ -24,6 +26,11 @@ import hashlib, os, shutil, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEBUGFS = "/opt/homebrew/opt/e2fsprogs/sbin/debugfs"
 E2FSCK = "/opt/homebrew/opt/e2fsprogs/sbin/e2fsck"
+DEVICE = os.environ.get("BOOKEDOS_PALMA", "palma1")
+if DEVICE not in ("palma1", "palma2"):
+    sys.exit("BOOKEDOS_PALMA is palma1 or palma2, not " + DEVICE)
+MODEL = "Palma2" if DEVICE == "palma2" else "Palma"
+NAME = "Boox Palma 2" if DEVICE == "palma2" else "Boox Palma"
 LAYER = [  # (source in device/palma, path in the image, file whose mode/owner/label it takes)
     ("palma-sfclient.sh", "/system/bin/palma-sfclient.sh", "/system/bin/booxboot.sh"),
     ("palma-sfclient.rc", "/system/etc/init/palma-sfclient.rc", "/system/etc/init/booxboot.rc"),
@@ -69,10 +76,10 @@ PORTRAIT = ("\n# Palma device layer (tools/palma_device_layer.py): the panel is 
 SM6125 = re.compile(r"####################################\n# from device/xiaomi/sm6125-common/system\.prop\n"
                     r"####################################\n.*?(?=####################################\n# from variable )", re.S)
 IDENTITY = [("ro.product.system.brand=Xiaomi\n", "ro.product.system.brand=BOOX\n"),
-            ("ro.product.system.device=ginkgo\n", "ro.product.system.device=Palma\n"),
+            ("ro.product.system.device=ginkgo\n", f"ro.product.system.device={MODEL}\n"),
             ("ro.product.system.manufacturer=Xiaomi\n", "ro.product.system.manufacturer=Onyx\n"),
-            ("ro.product.system.model=Redmi Note 8\n", "ro.product.system.model=Boox Palma\n"),
-            ("ro.product.system.name=lineage_ginkgo\n", "ro.product.system.name=bookedos_palma\n")]
+            ("ro.product.system.model=Redmi Note 8\n", f"ro.product.system.model={NAME}\n"),
+            ("ro.product.system.name=lineage_ginkgo\n", "ro.product.system.name=bookedos_%s\n" % MODEL.lower())]
 
 
 def edit_system_prop(t):
@@ -177,8 +184,8 @@ EDITS = [
     # no Aperture): LineageOS's Aperture is kept in the image as a fallback but off too, so the drawer has one Camera.
     ("/system/etc/booxos/disabled.txt", lambda t: t + ("" if t.endswith("\n") else "\n") + "".join(f"package {p}\n" for p in KEEP_OFF)),
     # 2026-12-26: the image says what it is (the shared recipe writes its own model); a Palma updater reads this later
-    ("/system/etc/bookedos/version.json", lambda t: edit_once('"device": "Go7"', '"device": "Palma"')(edit_once('"device_id": "go7"', '"device_id": "palma1"')(
-        edit_once('"channel_family": "go7-lineage"', '"channel_family": "palma1-lineage"')(t)))),
+    ("/system/etc/bookedos/version.json", lambda t: edit_once('"device": "Go7"', f'"device": "{MODEL}"')(edit_once('"device_id": "go7"', f'"device_id": "{DEVICE}"')(
+        edit_once('"channel_family": "go7-lineage"', f'"channel_family": "{DEVICE}-lineage"')(t)))),
     # 2026-12-26: the Palma's own display defaults: our scrolling with the 1-bit dither flag and the Regal finish are another
     # panel's. 2026-12-27: every app starts in our Auto; Boox's Regal, HD and Speed are choices beside it
     ("/system/etc/booxos/epd.conf.default", lambda t: re.sub(r"# 2026-12-02, the 4\.3\.1 kernel, chosen by eye.*?scroll_finish_cap=0\n", "", edit_once("live=-1\n", "live=0\n")(
@@ -190,8 +197,8 @@ EDITS = [
     ("/system/system_ext/overlay/config/config.xml", edit_once('    <overlay package="com.bookedos.overlay.rotation" mutable="false" enabled="true" />\n',
         '    <overlay package="com.bookedos.overlay.rotation" mutable="false" enabled="true" />\n'
         '    <overlay package="com.bookedos.overlay.defaults" mutable="false" enabled="true" />\n')),
-    ("/system/bin/booxboot.sh", lambda t: edit_once('$RP -n ro.product.model "Boox Go 7"', '$RP -n ro.product.model "Boox Palma"')(
-        edit_once('BookedOS/Go7/', 'BookedOS/Palma/')(t))),    # 2026-11-20 (asked for): Android's "Viewing full screen" notice, shown each time an app
+    ("/system/bin/booxboot.sh", lambda t: edit_once('$RP -n ro.product.model "Boox Go 7"', f'$RP -n ro.product.model "{NAME}"')(
+        edit_once('BookedOS/Go7/', f'BookedOS/{MODEL}/')(t))),    # 2026-11-20 (asked for): Android's "Viewing full screen" notice, shown each time an app
     # goes full screen, is marked as already confirmed at every boot (after the blur line, the same kind of setting)
     ("/system/bin/booxtheme.sh", lambda t: edit_once('[ "$(settings get global disable_window_blurs 2>/dev/null)" = 1 ] || settings put global disable_window_blurs 1\n',
         '[ "$(settings get global disable_window_blurs 2>/dev/null)" = 1 ] || settings put global disable_window_blurs 1\n'
@@ -217,6 +224,9 @@ def main():
     cmds, want = [], {}
     for name, dest, like, *pin in LAYER:
         local = os.path.normpath(os.path.join(ROOT, "device", "palma", name))
+        own = os.path.join(ROOT, "device", "palma2", name)
+        if DEVICE == "palma2" and os.path.isfile(own):
+            local = own
         if pin and hashlib.sha256(open(local, "rb").read()).hexdigest()[:16] != pin[0]:
             sys.exit(f"{name} does not match its pin {pin[0]}")
         st = dfs(out, [f"stat {like}"])
