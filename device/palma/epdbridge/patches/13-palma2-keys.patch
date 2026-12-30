@@ -1,0 +1,99 @@
+--- a/epdbridge.c
++++ b/epdbridge.c
+@@ -213,14 +213,21 @@
+ }
+ /* A touch in upright portrait axes (0 to mw, 0 to mh) as a point of the w x h landscape panel: panel x = user y, panel y = h - 1 - user x. */
+ static void p2_touch(int rx, int ry, int mw, int mh, int w, int h, long *x, long *y) { *x = (long)ry * w / mh; *y = h - 1 - (long)rx * h / mw; }
++#define P2_KEY_S 0.8
++/* A key press on BookedKeyboard lasts about 0.15 s, about as long as the quiet a settle waits for, so its outline was often gone
++   before anything was sent. For P2_KEY_S after the finger landed (the pressed key, its letter, the key's release) a frame is due at once. */
++static int p2_key_frame(double t, double down_at, double frame_at) { return frame_at > down_at && t - down_at < P2_KEY_S; }
+ /* HOSTTEST END p2_pure */
+ static int p2_every = 0, p2_count = 0, p2_two_tone = 0, p2_asked = 0;
++static int kb_sending, type_sending;
++static int p2_keys(void) { return kb_sending || type_sending ? 1 : 0; }   /* the keyboard and the typed line: DU, about half as long as GC16; nothing grey is new in them */
+ static int p2_fast_ok(void), p2_owed(void), p2_moving(void);   /* they read the daemon's state, defined far below */
++static double now(void), p2_key_free = 0;   /* a pressed key may go out: it does not wait out p2_gate after an ordinary partial */
+ static double p2_gate(void) { return p2_count ? 0.16 : 0.48; }   /* after a GC16: the controller takes the next partial while one is driving; a full (it zeroes the count) is left alone */
+ static void p2_rule(struct ebc_update *u) {
+     static long softened = 0; int was = (int)u->update_mode;
+     long area = (long)u->width * u->height, screen = (long)SCREEN_W * SCREEN_H; int whole = area * 100 >= screen * 90;
+-    int wave = p2_wave((int)u->waveform_mode, p2_fast_ok());
++    int wave = p2_keys() ? p2_keys() : p2_wave((int)u->waveform_mode, p2_fast_ok());
+     if (wave != (int)u->waveform_mode) { u->waveform_mode = (unsigned)wave; u->flags = 0; }
+     u->update_mode = (unsigned)p2_full(wave, was, p2_owed() || u->flags == 0x1000, whole, p2_two_tone, p2_moving(), p2_count, p2_limit(p2_every));
+     if (!u->update_mode && u->flags == 0x1000) u->flags = 0;
+@@ -228,8 +235,9 @@
+     if (u->update_mode) fprintf(stderr, "epdbridge: palma2: full refresh (%s), %d.%02d screens since the last\n", was ? "owed" : p2_two_tone ? "after two-tone paints" : "the count", p2_count / 100, p2_count % 100);
+ }
+ static void p2_sent(const struct ebc_update *u) {   /* the driver took it */
++    p2_key_free = now() + (u->update_mode ? 0.48 : P2_MOVE_S);
+     if (u->update_mode) { p2_count = 0; p2_two_tone = 0; return; }
+-    if (u->waveform_mode == 4) p2_two_tone = 1;
++    if (u->waveform_mode == 4 && !p2_keys()) p2_two_tone = 1;
+     int c = p2_share((long)u->width * u->height, (long)SCREEN_W * SCREEN_H);
+     p2_count += p2_moving() ? (c + 9) / 10 : c;   /* a page on the move is painted many times over, each time only what moved */
+ }
+@@ -654,11 +662,12 @@
+ /* kb_owed (2026-10-26): the keyboard's own band of a change (press outlines, the suggestion strip): painted fast on its own
+    when the panel is free, after the typed line; never part of the deferred page or of the line's cleanup (no flash on keys) */
+ static int kb_owed = 0; static struct crect kb_rect; static long kb_paints = 0;
++static int t_down; static double type_down_at;
+ static int kb_send(double t) {
+     if (!kb_owed || crect_empty(kb_rect)) { kb_owed = 0; return 0; }
+     if (coord_box_busy((unsigned)kb_rect.l, (unsigned)kb_rect.t, (unsigned)(kb_rect.r - kb_rect.l), (unsigned)(kb_rect.b - kb_rect.t), cfg_type_wave > 0 ? cfg_type_wave : WAVE_A2)) return -2;
+     type_sending = 1; kb_sending = 1; int r = refresh_rect(cfg_type_wave > 0 ? cfg_type_wave : WAVE_A2, 0, (unsigned)kb_rect.l & ~7u, (unsigned)kb_rect.t, (unsigned)(kb_rect.r - (kb_rect.l & ~7)), (unsigned)(kb_rect.b - kb_rect.t)); type_sending = 0; kb_sending = 0;
+-    if (r == 0) { kb_owed = 0; kb_paints++; if (!cfg_coord) busy_until = t + wave_gate(cfg_type_wave > 0 ? cfg_type_wave : WAVE_A2); else coord_poll(now(), 1); }
++    if (r == 0) { kb_owed = 0; kb_paints++; if (IS_PALMA2) busy_until = now() + P2_MOVE_S; else if (!cfg_coord) busy_until = t + wave_gate(cfg_type_wave > 0 ? cfg_type_wave : WAVE_A2); else coord_poll(now(), 1); }
+     return r;
+ }
+ /* ui_rows (2026-11-23, the Palma: "the wifi password field, typing feels slower there"): BookedKeyboard gives the keys' top
+@@ -702,7 +711,7 @@
+     if (coord_box_busy(bl, bt, bw, bh, cfg_type_wave)) { static double rp = 0; if (rp > 0 && t - rp < 0.2) tw_region += t - rp; rp = t; tw_region_n++; return -2; }   /* the previous line is still driving: this one goes when it is done, with the newest text */
+     type_sending = 1; int r = refresh_rect(cfg_type_wave, 0, bl, bt, bw, bh); type_sending = 0;
+     if (r == 0) {
+-        type_dus++; if (line_ok) type_line_paints++; type_union(bl, bt, bw, bh); type_du_at = t; if (!cfg_coord) busy_until = t + wave_gate(cfg_type_wave);
++        type_dus++; if (line_ok) type_line_paints++; type_union(bl, bt, bw, bh); type_du_at = t; if (IS_PALMA2) busy_until = now() + P2_MOVE_S; else if (!cfg_coord) busy_until = t + wave_gate(cfg_type_wave);
+         /* the keyboard band goes in the same pass (coord.h cohort: credited by the frame counter together, not left to the
+            0.42 s deadline as a second stream did, 2026-10-26), and both marks are taken now, before the driver can start */
+         if (cfg_coord && kb_owed) kb_send(t);   /* coord=0: the driver runs two updates one after the other (measured 2026-10-26: a key every 0.45 s instead of 0.25 s), so the keys' band waits for a pause in the keys (dark_clean_tick) and the typed line keeps its pace */
+@@ -10564,7 +10573,7 @@
+        keys' band used to wait for the finger to lift, so in quick typing, with a finger nearly always down, a key's press
+        outline reached the glass only after the lift. A finger resting still on the keys is a key press, not a drag: its
+        band goes now. Anywhere else, or moving, it still waits. kb_live=0: as before. */
+-    int kb_touch_ok = !t_down || (cfg_kb_live && type_down_low && kb_file == 1 && !t_moved);
++    int kb_touch_ok = !t_down || (cfg_kb_live && type_down_low && kb_file == 1 && (!t_moved || IS_PALMA2));   /* Palma 2: a fingertip rolls a few pixels on a key; a swipe clears type_down_low */
+     /* with the coordinator off (the device's tuning, coord=0) the band also waited for a type_ms pause in the keys; with
+        kb_live it goes whenever the panel is free, so a press shows while the keys keep coming (it can cost the typed line
+        one update's wait: kb_live=0 in epd.override puts the pause back) */
+@@ -11343,7 +11352,7 @@
+     if (auto_live_sending && !dark_wave && !full) { u.waveform_mode = STOCK_WAVE_A2; u.flags = STOCK_FLAG_DITHER; u.temp = STOCK_TEMP; }   /* Boox's own record for a moving frame */
+     if (auto_settling && !dark_wave && !full) { u.waveform_mode = (unsigned)cfg_auto_wave; u.flags = 0; u.temp = STOCK_TEMP; }
+     palma_stock_rec = (stock_on || auto_live_sending || auto_settling || (finder_fast() && u.waveform_mode == WAVE_A2_REAL)) && !dark_wave;
+-    if (IS_PALMA2 && !dark_wave) { int w = p2_wave((int)u.waveform_mode, p2_fast_ok()); if (w != (int)u.waveform_mode) { u.waveform_mode = (unsigned)w; u.flags = 0; } }   /* before the controller's fast mode is chosen: that is for A2 alone */
++    if (IS_PALMA2 && !dark_wave) { int w = p2_keys() ? p2_keys() : p2_wave((int)u.waveform_mode, p2_fast_ok()); if (w != (int)u.waveform_mode) { u.waveform_mode = (unsigned)w; u.flags = 0; } }   /* before the controller's fast mode is chosen: that is for A2 alone */
+     if (IS_PALMA) palma_fast(ebc, palma_stock_rec && u.waveform_mode == STOCK_WAVE_A2 && !full);
+     double ti0 = now(); int self = IS_PALMA && cfg_stock_drive && palma_fast_now == 1 && palma_variant_sent > 0 && palma_stock_rec && u.waveform_mode == STOCK_WAVE_A2 && !full;   /* the controller is following the picture already */
+     int r = self ? 0 : eng_ioctl_update(&u); if (self) palma_self++; palma_stock_rec = 0; status_forget(); ring_ms[1] = (now() - ti0) * 1000;   /* the driver copies the frame during the ioctl */
+@@ -12049,7 +12058,7 @@
+         int cw = (int)u->waveform_mode;
+         /* Palma 2: every update carries the whole picture and the controller drives only what changed, so partials run side by side
+            (Boox's own software sends its greys every frame). Counted like DU: only an update of the same place waits. */
+-        if (IS_PALMA2 && !fullm && cw == WAVE_GC16) { cw = WAVE_A2_REAL; fr = 8; }
++        if (IS_PALMA2 && !fullm && cw == WAVE_GC16) { cw = WAVE_A2_REAL; fr = type_sending ? 4 : 8; }
+         pthread_mutex_lock(&eng_m);
+         coord_submit_tag(&coord_c, now(), send_src, cw, fullm, fr, crect_make((int)u->left, (int)u->top, (int)u->width, (int)u->height), u->update_marker);
+         if (!(coord_two_tone(cw) && !fullm)) {   /* dc_over_fast: when the last grey or full update is surely driven */
+@@ -13014,6 +13023,12 @@
+         int typing_due = keys_now && dirty && !pen_down && !STROKING && burst_t0 > 0 && t - burst_t0 >= cfg_type_ms / 1000.0 && !(t_down && t_moved)
+             && (held || (type_down_at > ls_at && t - type_down_at < 1.5
+                          && type_prev_at > 0 && type_down_at - type_prev_at < 1.5));   /* two keys in a typing rhythm: one tap on a button at the foot of a page is not typing */
++        /* Palma 2 (p2_key_frame): what a key press changes goes out at its first frame */
++        if (IS_PALMA2 && !typing_due && keys_now && kb_file == 1 && dirty && regions && !pen_down && !STROKING && p2_key_frame(t, type_down_at, last_frame) && t >= p2_key_free) {
++            if (busy_until > t) busy_until = t;
++            static double tried = 0;
++            if (t - tried >= 0.015) { tried = t; typing_due = detect_merge(); }   /* only when the plane holds the change already; else the settle finds it as before */
++        }
+         /* keys_now (a key in the last 2 s, the keyboard up): while keys are being typed, an update is the keys and the
+            line of text, not a new page: no dark
+            page's paint-and-clean (with dark_greys=2 that is GC16's flash: on every key, as a key's press, its popup, the

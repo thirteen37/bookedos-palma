@@ -415,6 +415,8 @@ int main(void) {
     CHECK("palma2: the counted clean takes a whole-screen paint at rest, not before its count", p2_full(2, 0, 0, 1, 0, 0, 3000, 3000) && !p2_full(2, 0, 0, 1, 0, 0, 2999, 3000) && !p2_full(2, 0, 0, 0, 0, 0, 9999, 3000) && !p2_full(2, 0, 0, 1, 0, 1, 9999, 3000));
     CHECK("palma2: with cleans off the count never flashes; two-tone paints on the glass are still cleaned", !p2_full(2, 0, 0, 1, 0, 0, 9999, 0) && p2_full(2, 0, 0, 1, 1, 0, 0, 0));
     CHECK("palma2: only GC16 is ever a full", !p2_full(4, 1, 1, 1, 1, 0, 9999, 3000));
+    CHECK("palma2: a frame drawn after the finger landed on a key is due at once, the release too", p2_key_frame(10.05, 10, 10.03) && p2_key_frame(10.55, 10, 10.52));
+    CHECK("palma2: a frame from before the touch, or long after it, waits for the settle", !p2_key_frame(10.05, 10, 9.99) && !p2_key_frame(10.85, 10, 10.82));
     printf("%d cases, %d failed\n", cases, fails);
     return fails ? 1 : 0;
 }
