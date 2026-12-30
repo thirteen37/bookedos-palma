@@ -1,0 +1,191 @@
+--- a/epdbridge.c
++++ b/epdbridge.c
+@@ -188,10 +188,51 @@
+    Waveform 16 goes out as 2 (2026-12-27): the driver this Palma runs only tells its display controller 1, 2, 4 or 255 and
+    drops everything else without a word (it answers 0 instead of 1), so the greys never came with Regal's own number. */
+ static int palma_stock_rec = 0;
++/* ===================== Palma 2: which updates may flash (2026-12-30) =====================
++   Its controller redraws the whole glass, black and white, for every GC16 in full mode (0x700c, update mode 1), whatever
++   the rectangle says; seen on the glass with changed content: of DU, GC16 partial and GC16 full only the last one flashed.
++   One session sent 96 of them. And greys painted as DU stay missing when a GC16 partial of the same picture follows, so a
++   DU cannot be tidied up later without that flash. Hence, for every request the daemon makes on a Palma 2:
++     DU, and A2 outside Speed and the camera's finder, go out as GC16 partial;
++     a full goes out as a partial, unless it is owed (asked for, a wake, the lock screen, sleep and power off, boot, or two-tone
++     paints on the glass) or Boox's own tap clean;
++     a whole-screen GC16 partial becomes the full one once enough has been painted since the last (p2_every screens' worth). */
+ /* HOSTTEST BEGIN p2_pure */
++#define P2_MOVE_S 0.05   /* between two paints of a moving page (Boox's own software: 0.017 to 0.034) */
++#define P2_EVERY 30   /* screens painted between two cleans when E-Ink Settings says automatic (Boox's own software: 2 in 138 updates) */
++/* How much one partial adds to the count, in hundredths of a screen: a typed key counts little, a page counts 100. */
++static int p2_share(long area, long screen) { long c = screen > 0 ? area * 100 / screen : 100; return c < 2 ? 2 : c > 100 ? 100 : (int)c; }
++/* The settings app's "full refresh" (full_every) as that count: 0 automatic, -1 never (0 here). */
++static int p2_limit(int every) { return every < 0 ? 0 : (every ? every : P2_EVERY) * 100; }
++static int p2_wave(int wave, int fast_ok) { return wave == 1 || (wave == 4 && !fast_ok) ? 2 : wave; }
++/* Full (1) or partial (0) for one request. whole: it covers the screen. two_tone: DU or A2 is on the glass. */
++static int p2_full(int wave, int full, int owed, int whole, int two_tone, int moving, int count, int limit) {
++    if (wave != 2) return 0;
++    if (full && owed) return 1;
++    return whole && !moving && (two_tone || (limit > 0 && count >= limit));
++}
+ /* A touch in upright portrait axes (0 to mw, 0 to mh) as a point of the w x h landscape panel: panel x = user y, panel y = h - 1 - user x. */
+ static void p2_touch(int rx, int ry, int mw, int mh, int w, int h, long *x, long *y) { *x = (long)ry * w / mh; *y = h - 1 - (long)rx * h / mw; }
+ /* HOSTTEST END p2_pure */
++static int p2_every = 0, p2_count = 0, p2_two_tone = 0, p2_asked = 0;
++static int p2_fast_ok(void), p2_owed(void), p2_moving(void);   /* they read the daemon's state, defined far below */
++static double p2_gate(void) { return p2_count ? 0.16 : 0.48; }   /* after a GC16: the controller takes the next partial while one is driving; a full (it zeroes the count) is left alone */
++static void p2_rule(struct ebc_update *u) {
++    static long softened = 0; int was = (int)u->update_mode;
++    long area = (long)u->width * u->height, screen = (long)SCREEN_W * SCREEN_H; int whole = area * 100 >= screen * 90;
++    int wave = p2_wave((int)u->waveform_mode, p2_fast_ok());
++    if (wave != (int)u->waveform_mode) { u->waveform_mode = (unsigned)wave; u->flags = 0; }
++    u->update_mode = (unsigned)p2_full(wave, was, p2_owed() || u->flags == 0x1000, whole, p2_two_tone, p2_moving(), p2_count, p2_limit(p2_every));
++    if (!u->update_mode && u->flags == 0x1000) u->flags = 0;
++    if (was && !u->update_mode && (++softened <= 20 || softened % 50 == 0)) fprintf(stderr, "epdbridge: palma2: full sent as a partial (%ld so far) %u,%u %ux%u\n", softened, u->left, u->top, u->width, u->height);
++    if (u->update_mode) fprintf(stderr, "epdbridge: palma2: full refresh (%s), %d.%02d screens since the last\n", was ? "owed" : p2_two_tone ? "after two-tone paints" : "the count", p2_count / 100, p2_count % 100);
++}
++static void p2_sent(const struct ebc_update *u) {   /* the driver took it */
++    if (u->update_mode) { p2_count = 0; p2_two_tone = 0; return; }
++    if (u->waveform_mode == 4) p2_two_tone = 1;
++    int c = p2_share((long)u->width * u->height, (long)SCREEN_W * SCREEN_H);
++    p2_count += p2_moving() ? (c + 9) / 10 : c;   /* a page on the move is painted many times over, each time only what moved */
++}
+ static int ebc_send(int fd, struct ebc_update *u) {   /* every 0x700c of the daemon; the Palma rules in the profile block */
+     if (IS_PALMA && palma_stock_rec) {
+         unsigned w = u->waveform_mode == 255 ? 2 : u->waveform_mode, f = u->flags;
+@@ -217,7 +258,9 @@
+         if ((w0 != u->waveform_mode || f0) && palma_fixed++ < 20)
+             fprintf(stderr, "epdbridge: palma: request wave %u flags 0x%x sent as wave %u flags 0\n", w0, f0, u->waveform_mode);
+     }
++    if (IS_PALMA2) p2_rule(u);
+     int r = ioctl(fd, CMD_UPDATE, u);
++    if (IS_PALMA2 && r == 1) p2_sent(u);
+     /* the Palma's driver answers 1 for an update it took; the Go 7's answers 0, and every caller reads anything but 0 as
+        a refusal and sends again: on the Palma that was a whole-screen GC full every 13 ms (2026-11-20, the blinking) */
+     if (IS_PALMA && r == 0) { static int gone; if (gone++ < 5) fprintf(stderr, "epdbridge: palma: update dropped by the driver (wave %u)\n", u->waveform_mode); }
+@@ -584,7 +627,7 @@
+ /* typing: only a quality or full pass in flight holds the keys; two-tone paints are checked box by box (coord_conflict_wave) */
+ static int coord_hold_typing(double t) { return coord_poll(t, 1); }
+ static int coord_box_busy(unsigned l, unsigned tp, unsigned w, unsigned h, int wave) {
+-    if (!cfg_coord) return 0;
++    if (!cfg_coord || IS_PALMA2) return 0;   /* Palma 2: the controller takes a new picture while it draws the last (p2_rule); P2_MOVE_S spaces the keys */
+     pthread_mutex_lock(&eng_m); int c = coord_conflict_wave(&coord_c, crect_make((int)l, (int)tp, (int)w, (int)h), 0, wave); pthread_mutex_unlock(&eng_m);
+     return c;
+ }
+@@ -3723,7 +3766,7 @@
+                         launcher_drag = 1; launcher_drags++; ld_at = t; ld_clipped = 0; ld_px = sx; ld_py = sy; fprintf(stderr, "epdbridge: launcher_drag: held %.0f ms then moved, painted as it goes until the lift\n", (t - touch_down_at) * 1000); } }
+                 if (type_down_low && (abs(sx - t_sx) > 48 || abs(sy - t_sy) > 48)) { type_down_low = 0; type_prev_at = 0; type_swipes++; }   /* a swipe (the app switcher from the gesture bar) is not a key: no typing paint, the switch gets its own clean (2026-10-26) */
+                 if (t_moved) t_vert = (PANEL_ROT & 1) ? abs(sx - t_sx) > abs(sy - t_sy) : abs(sy - t_sy) > abs(sx - t_sx);   /* panel axes turned into the user's: in landscape a list scroll moves along the panel's x */
+-                if (IS_PALMA && !stock_scroll && t_moved && t_vert && (abs(sx - t_sx) > PALMA_SLOP || abs(sy - t_sy) > PALMA_SLOP) && (!t_edge || t_edge == 3) && !shade_open && !in_keyguard && !home_launcher(fg_pkg)) stock_scroll = 1;   /* a thumb at the side scrolls too (edge 3, up or down) */   /* Boox 4.2: past the touch slop, more up or down than sideways; not in its own home app, not in the system's windows */
++                if (IS_PALMA && !stock_scroll && t_moved && (t_vert || (IS_PALMA2 && !t_edge)) && !(IS_PALMA2 && type_down_low && kb_file == 1) && (abs(sx - t_sx) > PALMA_SLOP || abs(sy - t_sy) > PALMA_SLOP) && (!t_edge || t_edge == 3) && !shade_open && !in_keyguard && (IS_PALMA2 || !home_launcher(fg_pkg))) stock_scroll = 1;   /* Palma 2: the home app too, its moving paints are greys and leave nothing to clean; for the same reason sideways too (carousels, the home pages), but not from a screen edge (Back) and not a finger on the keys */   /* a thumb at the side scrolls too (edge 3, up or down) */   /* Boox 4.2: past the touch slop, more up or down than sideways; not in its own home app, not in the system's windows */
+                 if (t_moved) {
+                     if (sx != t_lx || sy != t_ly) t_moved_at = t;
+                     int inkable = touch_stroke || cfg_finger == 2 || (cfg_pad_finger && plot_allowed_at(sx, sy));
+@@ -4363,7 +4406,8 @@
+     fprintf(stderr, "epdbridge: full refresh requested by the app\n");
+     dirty = 0; burst = 0;
+     if (sys_dark()) { if (dc_l >= 0) { dc_l = 0; dc_t = 0; dc_r = SCREEN_W - 1; dc_b = SCREEN_H - 1; dc_boxed = 0; } sys_dark_clean(now(), "the Clean tile"); }   /* a smaller clean already queued becomes the whole screen */
+-    else if (refresh(WAVE_GC16, 1) != 0) { want_full = 1; flash_owed = 1; }   /* refused, the panel was busy: with Manual refresh only no other clean will come, so this one goes once it is free */
++    else if (p2_asked = 1, refresh(WAVE_GC16, 1) != 0) { want_full = 1; flash_owed = 1; }   /* refused, the panel was busy: with Manual refresh only no other clean will come, so this one goes once it is free */
++    p2_asked = 0;
+ }
+ /* ---- refresh modes (the adjustable part Onyx kept in its own settings) ----
+    quality : driver-chosen waveform on every frame, clean text, slower motion
+@@ -4668,6 +4712,11 @@
+    Key finder_fast 0 = as before. */
+ static int cfg_finder_fast = 1;
+ static int finder_fast(void) { return IS_PALMA && cfg_finder_fast && cfg_stock_fast && cfg_stock_drive && live_mode_now && live_box_ok && !lb_grey && !in_keyguard; }   /* lb_grey: the first picture over greys is one two-tone pass (DU) in the normal mode, the fast drive cannot clear them */
++static int stock_pinned, stock_in_drag;
++/* Palma 2 (p2_rule): the paints that keep Boox's fast waveform; the fulls that are owed; a picture that is moving */
++static int p2_fast_ok(void) { return (stock_pinned && stock_cur == STOCK_SPEED) || live_mode_now; }
++static int p2_owed(void) { return p2_asked || flash_owed || wake_flash || in_keyguard || sleeping || screen_off || panel_final || boot_hold || !booted || send_src == SRC_SLEEP; }
++static int p2_moving(void) { return t_down || auto_live_sending || stock_in_drag || p2_fast_ok(); }
+ static int palma_in_speed(void) { return stock_cur == STOCK_SPEED || finder_fast(); }
+ static int cfg_stock_gate_ms = 20;   /* the Palma: the pause after a moving frame before the next may follow, in the stock modes and in our Auto's scroll. 20 gives 24 paints a second with a real finger, what Boox itself sends there; 40 gave 17 (2026-12-27) */
+ static int stock_taps = 0, stock_marks = 0;   /* qualifying releases counted, and the marks for the next settle */
+@@ -4819,7 +4868,7 @@
+     idle_clean_s = 0;                          /* idle cleans */
+     clean_on_switch = 0;                       /* the clean on app switch (stock: no GC for a new surface) */
+     cfg_light_sys = 0; cfg_light_clean = 0;    /* light-system residue cleans */
+-    full_every = -1; clean_manual = 0;         /* no counted periodic clean; the tap clean is stock's own (stock_release) */
++    full_every = -1; clean_manual = IS_PALMA2; /* no counted periodic clean; the tap clean is stock's own (stock_release) */
+     settle_ms = STOCK_QUIET_MS;                /* Animation Filter Time */
+     bands = 1;                                 /* one record for the union, never a band batch (R3.5) */
+     cfg_live = -1; cfg_wave_live = -1; cfg_wave_small = -1; cfg_wave_big = -1; cfg_wave_dither = 0;   /* the record is stock's (stock_send_rec) */
+@@ -5344,6 +5393,10 @@
+     conf_manual = 0; if (path) parse_conf(path);
+     clean_manual = conf_manual;   /* the app's file alone: see clean_manual */
+     if (have_ovr) parse_conf(OVR_FILE);
++    p2_every = full_every;
++    if (IS_PALMA2) {   /* p2_rule decides the cleans: nothing below it plans one of its own. Typing and scrolling keep their fast paths: their paints go out as GC16 partial */
++        clean_manual = 1;
++    }
+     if (IS_PALMA && !stock_forced) cfg_refresh_experimental = 0;   /* one list of refreshes on the Palma; an older file still says experimental */
+     /* a removed key means the default (daemon-rules.sh's "new" only removes the line). Set only for a key neither file
+        names, and only now: the state poller's thread reads the sleep timers' keys, and a default written before the
+@@ -8436,6 +8489,7 @@
+         int floor_ms = wave_ms(wave);
+         return (pen_gate_ms < floor_ms ? floor_ms : pen_gate_ms) / 1000.0;
+     }
++    if (IS_PALMA2 && (wave == WAVE_A2 || wave == WAVE_A2_REAL) && !p2_fast_ok()) return auto_live_sending || stock_in_drag || type_sending ? P2_MOVE_S : 0.16;   /* it goes out as GC16 partial (p2_rule), and the controller takes the next one while that is driving */
+     if (wave == WAVE_A2) return web_mode ? web_gate_ms / 1000.0 : 0.24;
+     if (auto_live_sending && wave == WAVE_A2_REAL) return cfg_stock_gate_ms / 1000.0;
+     if (IS_PALMA && stock_pinned) { if (wave == WAVE_A2_REAL) return cfg_stock_gate_ms / 1000.0; if (wave == STOCK_WAVE_AUTO || wave == STOCK_WAVE_REGAL_PLUS) return 0.48; }   /* 255 goes out as GC16 */
+@@ -8447,6 +8501,7 @@
+     /* GC16 measures 335 ms. The gate stays at 0.48 rather than tightening to the measurement: this
+        controller has been wedged by updates landing on a live drive, and 145 ms of margin is worth
+        more than 90 ms of latency. Tighten it only with a stall count to back it up. */
++    if (IS_PALMA2 && wave == WAVE_GC16) return p2_gate();
+     return wave == WAVE_GC16 ? 0.48 : 0.75;
+ }
+ 
+@@ -10112,7 +10167,7 @@
+     int ur = refresh_rect(wave_small, full, l, t, w, h);
+     if (ur == 0) {
+         a2_dirty = 0; a2_first_at = 0; ux0 = -1; stock_union_full = 0; stock_union_due = 0; stock_union_hold = 0; pending = 0;
+-        { double g = (IS_PALMA ? now() : t0) + (IS_PALMA && stock_pinned && stock_cur == STOCK_SPEED ? wave_gate(WAVE_A2_REAL) : (long)w * h < (long)SCREEN_W * SCREEN_H / 4 ? 0.3 : 0.48); if (g > busy_until) busy_until = g; }   /* never shorter than the gate refresh_rect set (a promoted tap clean's, R13.2) */
++        { double g = (IS_PALMA ? now() : t0) + (IS_PALMA && stock_pinned && stock_cur == STOCK_SPEED ? wave_gate(WAVE_A2_REAL) : IS_PALMA2 ? p2_gate() : (long)w * h < (long)SCREEN_W * SCREEN_H / 4 ? 0.3 : 0.48); if (g > busy_until) busy_until = g; }   /* never shorter than the gate refresh_rect set (a promoted tap clean's, R13.2) */
+         if (cfg_sc_recheck) { sc_check_last = 0; sc_recheck_at = t0; }   /* the screenshot check owed after the union */
+         stock_union_hold = 0;   /* the held union went out */
+     } else stock_union_due = t0 + 0.05;
+@@ -11288,6 +11343,7 @@
+     if (auto_live_sending && !dark_wave && !full) { u.waveform_mode = STOCK_WAVE_A2; u.flags = STOCK_FLAG_DITHER; u.temp = STOCK_TEMP; }   /* Boox's own record for a moving frame */
+     if (auto_settling && !dark_wave && !full) { u.waveform_mode = (unsigned)cfg_auto_wave; u.flags = 0; u.temp = STOCK_TEMP; }
+     palma_stock_rec = (stock_on || auto_live_sending || auto_settling || (finder_fast() && u.waveform_mode == WAVE_A2_REAL)) && !dark_wave;
++    if (IS_PALMA2 && !dark_wave) { int w = p2_wave((int)u.waveform_mode, p2_fast_ok()); if (w != (int)u.waveform_mode) { u.waveform_mode = (unsigned)w; u.flags = 0; } }   /* before the controller's fast mode is chosen: that is for A2 alone */
+     if (IS_PALMA) palma_fast(ebc, palma_stock_rec && u.waveform_mode == STOCK_WAVE_A2 && !full);
+     double ti0 = now(); int self = IS_PALMA && cfg_stock_drive && palma_fast_now == 1 && palma_variant_sent > 0 && palma_stock_rec && u.waveform_mode == STOCK_WAVE_A2 && !full;   /* the controller is following the picture already */
+     int r = self ? 0 : eng_ioctl_update(&u); if (self) palma_self++; palma_stock_rec = 0; status_forget(); ring_ms[1] = (now() - ti0) * 1000;   /* the driver copies the frame during the ioctl */
+@@ -11990,9 +12046,13 @@
+     if (rc >= 0) {   /* the coordinator's ledger: every update, whichever path sent it (the pen's tiles too) */
+         int fullm = u->update_mode == UPD_FULL && !(u->flags & 0x8000u);
+         int fr = frames_for((int)u->waveform_mode); if ((int)u->waveform_mode == WAVE_A2 && !fullm) fr = 16;
++        int cw = (int)u->waveform_mode;
++        /* Palma 2: every update carries the whole picture and the controller drives only what changed, so partials run side by side
++           (Boox's own software sends its greys every frame). Counted like DU: only an update of the same place waits. */
++        if (IS_PALMA2 && !fullm && cw == WAVE_GC16) { cw = WAVE_A2_REAL; fr = 8; }
+         pthread_mutex_lock(&eng_m);
+-        coord_submit_tag(&coord_c, now(), send_src, (int)u->waveform_mode, fullm, fr, crect_make((int)u->left, (int)u->top, (int)u->width, (int)u->height), u->update_marker);
+-        if (!(coord_two_tone((int)u->waveform_mode) && !fullm)) {   /* dc_over_fast: when the last grey or full update is surely driven */
++        coord_submit_tag(&coord_c, now(), send_src, cw, fullm, fr, crect_make((int)u->left, (int)u->top, (int)u->width, (int)u->height), u->update_marker);
++        if (!(coord_two_tone(cw) && !fullm)) {   /* dc_over_fast: when the last grey or full update is surely driven */
+             double e = now() + coord_deadline_s(fr) + 0.1;   /* the dark table's 7 and 8 are 29 frames too (0.35 s, see the gate in refresh_rect) */
+             if (e > slow_until) slow_until = e; }
+         pthread_mutex_unlock(&eng_m);
+@@ -12495,7 +12555,7 @@
+                        well"): a finger that landed at an edge (home, back, the Quick Panel's swipe) moves a whole screen,
+                        and that goes out once, cleaned, when it settles. A finger in the middle (a list scroll) stays live. */
+                     int gesture_hold = t_edge && (t_edge != 3 || (t_moved && !t_vert)) && (t_down || finger_motion(t)) && !selfclean_pkg(fg_pkg) && !owned_pkg(fg_pkg);
+-                    int light_hold = (launcher_fg || gesture_hold) && !small && regions && cfg_light_sys && !night_theme_now() && light_big(rw, rh, SCREEN_W, SCREEN_H);
++                    int light_hold = !(IS_PALMA2 && auto_live_now) && (launcher_fg || gesture_hold) && !small && regions && cfg_light_sys && !night_theme_now() && light_big(rw, rh, SCREEN_W, SCREEN_H);
+                     if (booted && !pen_down && !web_mode && !live_mode && !launcher_drag && (light_hold || (!wave_two_tone(wave) && ((launcher_fg && !small) || (wide && !t_down && t - burst_t0 < 1.0))))) { last_live = t; anim_settle_skips++;
+                         if (lt) { live_trace_at = t; fprintf(stderr, "epdbridge: live: frame %d at +%.0f ms of the burst, held for the settle:%s%s%s (wave %d, rect %u,%u %ux%u)\n", burst, (t - burst_t0) * 1000, light_hold ? " light theme" : "", launcher_fg && !small ? " launcher" : "", wide && !t_down && t - burst_t0 < 1.0 ? " wide, finger off" : "", wave, rx, ry, rw, rh); } }
+                     else {
+@@ -13121,7 +13181,7 @@
+                 else {
+                 unsigned l = ux0, t = uy0, w = ux1 - ux0 + 1, h = uy1 - uy0 + 1; double t0 = now();
+                 auto_settling = auto_scope() && (wave_small == WAVE_GC16 || stock_cur == STOCK_FAST); if (auto_settling && regions) { merged = 1; if (detect_merge()) { union_add(rx, ry, rw, rh); l = ux0; t = uy0; w = ux1 - ux0 + 1; h = uy1 - uy0 + 1; } }   /* the last frame may have changed what no moving paint covered */
+-                if (refresh_rect(auto_settling ? WAVE_GC16 : wave_small, 0, l, t, w, h) == 0) { a2_dirty = 0; a2_first_at = 0; ux0 = -1; busy_until = (IS_PALMA ? now() : t0) + (!auto_settling && (long)w * h < (long)SCREEN_W * SCREEN_H / 4 ? 0.3 : 0.48);
++                if (refresh_rect(auto_settling ? WAVE_GC16 : wave_small, 0, l, t, w, h) == 0) { a2_dirty = 0; a2_first_at = 0; ux0 = -1; busy_until = (IS_PALMA ? now() : t0) + (IS_PALMA2 ? p2_gate() : !auto_settling && (long)w * h < (long)SCREEN_W * SCREEN_H / 4 ? 0.3 : 0.48);
+                     if (auto_settling) { pending = 0; scrolled_since_clean = 0; if (cfg_sc_recheck) { sc_check_last = 0; sc_recheck_at = t0; }   /* the screenshot check, after the greys instead of before them */
+                          auto_settles++; if (auto_scrolls < 3) { a2_ghost = 0; gx0 = -1; } } }   /* a scroll or two leave nothing a new screen would need a flash for */
+                 else if (auto_settling) { finish_retry = 1; if (busy_until < t0 + 0.05) busy_until = t0 + 0.05; }   /* refused: tried again, the page never stays black and white */

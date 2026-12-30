@@ -407,6 +407,14 @@ int main(void) {
       CHECK("palma2: a touch at the top left of the page is at the left bottom of the panel", x == 0 && y == 823);
       p2_touch(824, 1648, 825, 1649, 1648, 824, &x, &y);
       CHECK("palma2: a touch at the bottom right is at the right top", x == 1647 && y == 0); }
+    CHECK("palma2: DU always, and A2 outside the fast modes, go out as GC16", p2_wave(1, 0) == 2 && p2_wave(1, 1) == 2 && p2_wave(4, 0) == 2 && p2_wave(4, 1) == 4 && p2_wave(2, 0) == 2);
+    CHECK("palma2: the clean count: automatic 30 screens, never, or the number in Settings", p2_limit(0) == 3000 && p2_limit(-1) == 0 && p2_limit(10) == 1000);
+    CHECK("palma2: a small paint counts little, a page counts one screen", p2_share(100, 100) == 100 && p2_share(1, 1000) == 2);
+    CHECK("palma2: a full nobody is owed goes out as a partial", !p2_full(2, 1, 0, 1, 0, 0, 0, 3000));
+    CHECK("palma2: a full that is owed stays one, moving or not", p2_full(2, 1, 1, 1, 0, 0, 0, 3000) && p2_full(2, 1, 1, 1, 0, 1, 0, 3000));
+    CHECK("palma2: the counted clean takes a whole-screen paint at rest, not before its count", p2_full(2, 0, 0, 1, 0, 0, 3000, 3000) && !p2_full(2, 0, 0, 1, 0, 0, 2999, 3000) && !p2_full(2, 0, 0, 0, 0, 0, 9999, 3000) && !p2_full(2, 0, 0, 1, 0, 1, 9999, 3000));
+    CHECK("palma2: with cleans off the count never flashes; two-tone paints on the glass are still cleaned", !p2_full(2, 0, 0, 1, 0, 0, 9999, 0) && p2_full(2, 0, 0, 1, 1, 0, 0, 0));
+    CHECK("palma2: only GC16 is ever a full", !p2_full(4, 1, 1, 1, 1, 0, 9999, 3000));
     printf("%d cases, %d failed\n", cases, fails);
     return fails ? 1 : 0;
 }
