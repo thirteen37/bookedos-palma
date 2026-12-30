@@ -17,6 +17,7 @@
 #   11 the Palma 2 (device name palma2): the Palma rules, and its touch panel, which is upright
 #   12 the Palma 2's panel flashes for every full: greys go out as partials, a full only when it is owed or after about 30 screens
 #   13 the Palma 2: a pressed key and the typed line go out at once, in DU
+#   14 the Palma 2: the sleep picture is drawn before Android turns the display off
 #   test/run.sh checks the plain rules of the source this leaves in downloads/epdbridge-palma
 #   device/palma/epdbridge/build.sh            -> downloads/epdbridge-palma/epdbridge.<sha12>
 set -euo pipefail

@@ -1,0 +1,18 @@
+--- a/epdbridge.c
++++ b/epdbridge.c
+@@ -213,6 +213,7 @@
+ }
+ /* A touch in upright portrait axes (0 to mw, 0 to mh) as a point of the w x h landscape panel: panel x = user y, panel y = h - 1 - user x. */
+ static void p2_touch(int rx, int ry, int mw, int mh, int w, int h, long *x, long *y) { *x = (long)ry * w / mh; *y = h - 1 - (long)rx * h / mw; }
++#define P2_SLEEP_DRAW_MS 700   /* a full, driven to its end: the controller follows the live picture, which Android blanks about 0.1 s after it is told to sleep */
+ #define P2_KEY_S 0.8
+ /* A key press on BookedKeyboard lasts about 0.15 s, about as long as the quiet a settle waits for, so its outline was often gone
+    before anything was sent. For P2_KEY_S after the finger landed (the pressed key, its letter, the key's release) a frame is due at once. */
+@@ -6207,6 +6208,7 @@
+     if (sr != 0 && t - sleep_at < 4.0) return;
+     /* sleep_twice: the second deep pass over the picture, once the first has been driven (busy_until) */
+     if (sr == 0 && cfg_sleep_twice && sleep_from_dark && ++sleep_passes < 2 && t - sleep_at < 4.0) { fprintf(stderr, "epdbridge: sleep screen: a second deep pass follows (the page before it was dark)\n"); return; }
++    if (IS_PALMA2 && sr == 0) usleep(P2_SLEEP_DRAW_MS * 1000);   /* nothing else may be painted meanwhile either */
+     if (sr == 0 && cfg_sleep_note && cfg_dark_ring && plot_fb()) ring_note(0, 0, SCREEN_W, SCREEN_H);   /* sleep_note */
+     sleeping = 1; sleep_shown = 1; sleep_stage = 0; pending = 0; dirty = 0;
+     switch (sleep_purpose) {
